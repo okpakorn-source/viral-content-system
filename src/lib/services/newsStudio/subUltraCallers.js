@@ -2,12 +2,12 @@
  * =====================================================
  * Sub-Ultra Callers — ตัวเรียกโมเดลผ่านแพ็กเกจรายเดือน (Sub Ultra 100% · ค่า API = 0 บาท)
  * =====================================================
- * รองรับแผนที่ 1 (Dual-Sub Masterpiece):
- *   1. Google AI Ultra ผ่าน Antigravity CLI (`agy.exe` · stream-json stdin ไม่จำกัดความยาว):
- *      - gemini-4-neon-high / medium / low
- *      - gemini-4-carbon-high / medium / low
- *      - gemini-4-argon-high / medium / low
- *      - gemini-4-hydrogen-high / medium / low
+ * รองรับแผนที่ 1 (Dual-Sub Masterpiece · สลับข้ามค่ายอัตโนมัติ 2 ทาง):
+ *   1. Google AI Ultra ผ่าน Antigravity CLI (`agy.exe` · stream-json stdin):
+ *      - gemini-4-carbon-medium / low / high
+ *      - gemini-4-hydrogen-medium / low / high
+ *      - gemini-4-neon-medium / low / high
+ *      (มีระบบจับรุ่นที่ถูกถอด/เปลี่ยนชื่ออัตโนมัติจาก Available models ของ agy)
  *   2. ChatGPT Pro/Plus Subscription ผ่าน Codex CLI (`codex.exe exec` · โปรไฟล์คลีนปลอดปลั๊กอิน):
  *      - gpt-6.2-astra
  *      - gpt-5.6-sol
@@ -19,7 +19,7 @@
  *   - มีโซ่สลับรุ่นสำรองอัตโนมัติ (Neon -> Carbon -> Argon และ GPT Sub -> Gemini 4 Neon/Carbon)
  *   - ไม่มี import แบบ alias (`@/...`) จึงรันได้ทั้งใน Next.js และใน standalone worker (`node` ตรงๆ)
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -131,11 +131,13 @@ export function resolveAgyBinary(env = process.env) {
   return 'agy';
 }
 
+let _cachedAppxCodex = null;
+
 export function resolveCodexBinary(env = process.env) {
   if (env?.CODEX_BIN && fs.existsSync(env.CODEX_BIN)) {
     return { cmd: env.CODEX_BIN, prefixArgs: [] };
   }
-  // อ่านพาธ codex.exe จาก ~/.codex/config.toml (ถ้ามี) โดยไม่ต้องสแกน WindowsApps
+  // 1. อ่านพาธ codex.exe จาก ~/.codex/config.toml (ถ้าไฟล์ยังอยู่จริง)
   try {
     const cfgPath = rtPath(os.homedir(), '.codex', 'config.toml');
     if (fs.existsSync(cfgPath)) {
@@ -145,7 +147,29 @@ export function resolveCodexBinary(env = process.env) {
         return { cmd: m[1], prefixArgs: [] };
       }
     }
-  } catch { /* ถอยไปหาใน npm global */ }
+  } catch { /* ถอยไปหาผ่าน AppxPackage / npm */ }
+
+  // 2. กรณี Microsoft Store อัปเดตเวอร์ชันใหม่แล้วลบโฟลเดอร์เก่า: ถามตำแหน่งแพ็กเกจปัจจุบันผ่าน PowerShell
+  if (process.platform === 'win32') {
+    if (_cachedAppxCodex && fs.existsSync(_cachedAppxCodex)) {
+      return { cmd: _cachedAppxCodex, prefixArgs: [] };
+    }
+    try {
+      const ps = spawnSync(
+        'powershell.exe',
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "(Get-AppxPackage 'OpenAI.Codex' | Select-Object -First 1).InstallLocation"],
+        { encoding: 'utf8', timeout: 5000, windowsHide: true }
+      );
+      const loc = String(ps.stdout || '').trim();
+      if (loc) {
+        const candidate = rtPath(loc, 'app', 'resources', 'codex.exe');
+        if (fs.existsSync(candidate)) {
+          _cachedAppxCodex = candidate;
+          return { cmd: candidate, prefixArgs: [] };
+        }
+      }
+    } catch { /* ถอยไปหาใน npm global */ }
+  }
 
   const npmCodexJs = rtPath(os.homedir(), 'AppData', 'Roaming', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
   if (fs.existsSync(npmCodexJs)) {
@@ -210,25 +234,54 @@ function prepareCleanCodexHome({ model = 'gpt-6.2-astra', effort = 'medium', slo
   return targetHome;
 }
 
+// แปลงชื่อรุ่นที่ถูกถอดใน agy 1.5.25+ (เช่น gemini-4-argon-*) ให้ชี้ไปยังรุ่นปัจจุบันที่ทำงานได้ทันที
+function normalizeGeminiModelSlug(slug) {
+  const s = String(slug || '').trim();
+  if (!s || s === 'gemini-4-argon-medium' || s === 'gemini-4-argon-high' || s === 'gemini-4-argon') {
+    return 'gemini-4-hydrogen-medium';
+  }
+  if (s === 'gemini-4-argon-low') {
+    return 'gemini-4-carbon-low';
+  }
+  return s;
+}
+
+// สกัดรายชื่อโมเดลที่ยังมีอยู่จริงจากข้อความ Available models ของ agy CLI เมื่อมีการเปลี่ยนชื่อรุ่นในอนาคต
+export function parseAvailableGeminiSlugsFromError(errText) {
+  const discovered = [];
+  const lines = String(errText || '').split(/\r?\n/);
+  for (const line of lines) {
+    const m = line.match(/^\s*Gemini\s+(\d+)\s+([A-Za-z0-9]+)\s*\(([A-Za-z0-9]+)\)\s*$/i);
+    if (m) {
+      const slug = `gemini-${m[1]}-${m[2].toLowerCase()}-${m[3].toLowerCase()}`;
+      if (!discovered.includes(slug)) discovered.push(slug);
+    }
+  }
+  // จัดลำดับให้รุ่น medium / low มาก่อน high / xhigh เพื่อไม่ให้ติดคิดนานเกินเพดาน
+  return discovered.sort((a, b) => {
+    const rank = (x) => (x.endsWith('-medium') ? 1 : x.endsWith('-low') ? 2 : x.endsWith('-high') ? 3 : 4);
+    return rank(a) - rank(b);
+  });
+}
+
 export function defaultGeminiFallbackChain(primaryModel) {
-  const m = String(primaryModel || 'gemini-4-argon-medium').trim();
+  const m = normalizeGeminiModelSlug(primaryModel || 'gemini-4-hydrogen-medium');
   const chain = [m];
   const pushUnique = (x) => { if (x && !chain.includes(x)) chain.push(x); };
 
-  // เน้นรุ่นความเร็วสูงที่ไม่ติดสร้าง thinking ยาวเกินเพดาน (-medium / -low) เป็นแกนสำรองเสมอ
-  if (m.startsWith('gemini-4-neon')) {
-    pushUnique('gemini-4-argon-medium');
-    pushUnique('gemini-4-argon-low');
+  // โซ่ความเร็วสูงของ agy 1.5.25+ ที่ไม่ติดคิดเกินเพดาน (Hydrogen Medium ~11s · Carbon Low ~10.5s · Hydrogen Low ~9.7s)
+  if (m.startsWith('gemini-4-hydrogen')) {
+    pushUnique('gemini-4-carbon-low');
+    pushUnique('gemini-4-hydrogen-low');
   } else if (m.startsWith('gemini-4-carbon')) {
-    pushUnique('gemini-4-argon-medium');
-    pushUnique('gemini-4-neon-low');
-  } else if (m.startsWith('gemini-4-argon')) {
-    pushUnique('gemini-4-argon-low');
-    pushUnique('gemini-4-neon-low');
-  } else if (m.startsWith('gemini-4-hydrogen')) {
-    pushUnique('gemini-4-argon-low');
+    pushUnique('gemini-4-hydrogen-medium');
+    pushUnique('gemini-4-hydrogen-low');
+  } else if (m.startsWith('gemini-4-neon')) {
+    pushUnique('gemini-4-carbon-low');
+    pushUnique('gemini-4-hydrogen-medium');
   } else {
-    pushUnique('gemini-4-argon-medium');
+    pushUnique('gemini-4-hydrogen-medium');
+    pushUnique('gemini-4-carbon-low');
   }
   return chain;
 }
@@ -298,6 +351,20 @@ export function createSubUltraHub({
   const codexSpec = resolveCodexBinary(env);
   const geminiPool = createSlotPool(maxParallelGemini);
   const gptPool = createSlotPool(maxParallelGpt);
+  const deadGeminiModels = new Set();
+  let geminiCooldownUntil = 0;
+  let gptCooldownUntil = 0;
+
+  // ล้างตัวแปรเชื่อม IDE ชั่วคราวออกจาก env ลูก เพื่อให้ agy CLI รันแบบ standalone เสมอ ไม่ค้างรอพอร์ตเก่า
+  const buildCleanAgyEnv = (baseEnv) => {
+    const out = { ...baseEnv };
+    for (const k of Object.keys(out)) {
+      if (k.startsWith('ANTIGRAVITY_') || k === 'AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP') {
+        delete out[k];
+      }
+    }
+    return out;
+  };
 
   const safeLog = (payload) => {
     try {
@@ -307,22 +374,58 @@ export function createSubUltraHub({
   };
 
   /**
-   * เรียกตระกูล Gemini 4 (Neon / Carbon / Argon / Hydrogen) ผ่าน Antigravity Sub Ultra (`agy`)
+   * เรียกตระกูล Gemini 4 (Carbon / Hydrogen / Neon) ผ่าน Antigravity Sub Ultra (`agy`)
+   * พร้อมระบบตรวจจับรุ่นที่เปลี่ยนชื่ออัตโนมัติ + Circuit Breaker สลับข้ามไปใช้ GPT Sub ทันทีเมื่อฝั่ง agy ค้างหรือออฟไลน์
    */
   async function callGeminiSub({
-    model = 'gemini-4-neon-high',
+    model = 'gemini-4-hydrogen-medium',
     models = null,
     system = '',
     user = '',
     json = false,
     jsonSchema = null,
     validate = null,
-    timeoutMs = 75000,
+    timeoutMs = 45000,
     role = 'gemini-sub-ultra',
+    allowGptFallback = true,
+    gptFallbackModels = ['gpt-6.2-astra', 'gpt-5.6-sol'],
+    gptFallbackEffort = 'low',
+    cooldownMs = 120000,
   } = {}) {
-    const chain = Array.isArray(models) && models.length > 0
-      ? models
+    // ถ้าเพิ่งตรวจพบว่า agy ออฟไลน์/หมดเวลาทั้งโซ่ในช่วง 2 นาทีนี้ ให้สลับไป GPT Sub ทันทีไม่ต้องเสียเวลารอซ้ำ
+    if (allowGptFallback && Date.now() < geminiCooldownUntil) {
+      const fastGpt = await callGptSub({
+        models: gptFallbackModels,
+        effort: gptFallbackEffort,
+        system,
+        user,
+        json,
+        validate,
+        timeoutMs: Math.max(timeoutMs, 45000),
+        role: `${role} (GPT-CircuitBreaker)`,
+        allowGeminiFallback: false,
+      });
+      return {
+        data: fastGpt.data,
+        modelUsed: fastGpt.modelUsed,
+        providerUsed: 'gpt_sub_fallback',
+        fallbackIndex: 99,
+      };
+    }
+
+    const rawChain = Array.isArray(models) && models.length > 0
+      ? models.map(normalizeGeminiModelSlug)
       : defaultGeminiFallbackChain(model);
+    const chain = [];
+    for (const m of rawChain) {
+      if (m && !deadGeminiModels.has(m) && !chain.includes(m)) chain.push(m);
+    }
+    if (chain.length === 0) {
+      for (const fallbackSlug of ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low', 'gemini-4-hydrogen-low']) {
+        if (!deadGeminiModels.has(fallbackSlug)) chain.push(fallbackSlug);
+      }
+    }
+
     let fullPrompt = composeFullPrompt({ system, user, json });
     // ป้องกันเพดาน 46,080 ไบต์ต่อข้อความของ agy CLI (รักษาเพดานปลอดภัย ≤ 43,000 ไบต์ UTF-8 เสมอ)
     if (Buffer.byteLength(fullPrompt, 'utf8') > 43000) {
@@ -333,10 +436,15 @@ export function createSubUltraHub({
       fullPrompt = trimmed;
     }
     const stdinPayload = JSON.stringify({ event: 'user', message: { content: fullPrompt } }) + '\n';
+    const cleanAgyEnv = buildCleanAgyEnv(env);
 
     const errors = [];
+    let allTimedOutOrUnavailable = true;
+
     for (let i = 0; i < chain.length; i++) {
       const targetModel = chain[i];
+      if (deadGeminiModels.has(targetModel)) continue;
+
       const args = [
         '--input-format', 'stream-json',
         '--output-format', 'stream-json',
@@ -354,7 +462,7 @@ export function createSubUltraHub({
         try {
           res = await runCommand(agyBin, args, {
             cwd: ensureSlotEmptyWorkDir(slotIdx),
-            env,
+            env: cleanAgyEnv,
             input: stdinPayload,
             timeoutMs,
           });
@@ -362,6 +470,7 @@ export function createSubUltraHub({
           geminiPool.release(slotIdx);
         }
         const parsed = parseAgyStreamOutput(res.stdout, res.stderr, res.code);
+        geminiCooldownUntil = 0;
         safeLog({
           provider: 'sub_ultra_gemini',
           model: targetModel,
@@ -376,19 +485,58 @@ export function createSubUltraHub({
             ? parsed.structured
             : extractSubJson(parsed.text);
           if (typeof validate === 'function' && !validate(obj)) {
+            allTimedOutOrUnavailable = false;
             throw new Error(`ผลลัพธ์ JSON จาก ${targetModel} ไม่ผ่านเงื่อนไขตรวจสอบ`);
           }
-          return { data: obj, modelUsed: targetModel, fallbackIndex: i };
+          return { data: obj, modelUsed: targetModel, providerUsed: 'gemini_sub', fallbackIndex: i };
         }
 
         if (!parsed.text) throw new Error(`โมเดล ${targetModel} ตอบว่างเปล่า`);
         if (typeof validate === 'function' && !validate(parsed.text)) {
+          allTimedOutOrUnavailable = false;
           throw new Error(`ข้อความตอบกลับจาก ${targetModel} ไม่ผ่านเงื่อนไขตรวจสอบ`);
         }
-        return { data: parsed.text, modelUsed: targetModel, fallbackIndex: i };
+        return { data: parsed.text, modelUsed: targetModel, providerUsed: 'gemini_sub', fallbackIndex: i };
       } catch (err) {
-        errors.push(`${targetModel}: ${String(err?.message || err).slice(0, 120)}`);
+        const fullErrMsg = String(err?.message || err);
+        // ถ้ารุ่นนี้ถูกถอดออกจาก agy CLI: จดจำไว้ทันทีจะได้ไม่เรียกซ้ำ และดึงรุ่นที่มีจริงจาก Available models มาต่อท้ายโซ่อัตโนมัติ
+        if (/invalid model selection|not recognized as a known model/i.test(fullErrMsg)) {
+          deadGeminiModels.add(targetModel);
+          allTimedOutOrUnavailable = false;
+          const liveSlugs = parseAvailableGeminiSlugsFromError(fullErrMsg);
+          for (const s of liveSlugs) {
+            if (!deadGeminiModels.has(s) && !chain.includes(s) && chain.length < 6) {
+              chain.push(s);
+            }
+          }
+        }
+        errors.push(`${targetModel}: ${fullErrMsg.slice(0, 120)}`);
       }
+    }
+
+    if (allTimedOutOrUnavailable && cooldownMs > 0) {
+      geminiCooldownUntil = Date.now() + cooldownMs;
+    }
+
+    if (allowGptFallback) {
+      const gptRes = await callGptSub({
+        models: gptFallbackModels,
+        effort: gptFallbackEffort,
+        system,
+        user,
+        json,
+        validate,
+        timeoutMs: Math.max(timeoutMs, 45000),
+        role: `${role} (GPT-Fallback)`,
+        allowGeminiFallback: false,
+      });
+      return {
+        data: gptRes.data,
+        modelUsed: gptRes.modelUsed,
+        providerUsed: 'gpt_sub_fallback',
+        fallbackIndex: chain.length + (gptRes.fallbackIndex || 0),
+        geminiErrors: errors,
+      };
     }
 
     const finalErr = new Error(`เรียก Gemini 4 Sub Ultra (${role}) ไม่สำเร็จทุกรุ่นในโซ่: ${errors.join(' | ')}`);
@@ -398,7 +546,7 @@ export function createSubUltraHub({
 
   /**
    * เรียกตระกูล GPT (`gpt-6.2-astra` / `gpt-5.6-sol`) ผ่าน ChatGPT Sub (`codex exec`)
-   * พร้อมระบบสลับข้ามค่ายอัตโนมัติ (ถ้า ChatGPT Sub สะดุด/หมดเวลา จะสลับให้ Gemini 4 Neon/Carbon ทำหน้าที่แทนทันที)
+   * พร้อมระบบสลับข้ามค่ายอัตโนมัติ (ถ้า ChatGPT Sub สะดุด/หมดเวลา จะสลับให้ Gemini 4 Carbon/Hydrogen ทำหน้าที่แทนทันที)
    */
   async function callGptSub({
     model = 'gpt-6.2-astra',
@@ -407,16 +555,38 @@ export function createSubUltraHub({
     system = '',
     user = '',
     json = false,
-    timeoutMs = 55000,
+    validate = null,
+    timeoutMs = 50000,
     role = 'gpt-sub-critic',
     allowGeminiFallback = true,
-    geminiFallbackModels = ['gemini-4-argon-medium', 'gemini-4-neon-low'],
+    geminiFallbackModels = ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low', 'gemini-4-hydrogen-low'],
+    cooldownMs = 120000,
   } = {}) {
+    if (allowGeminiFallback && Date.now() < gptCooldownUntil) {
+      const fastGem = await callGeminiSub({
+        models: geminiFallbackModels,
+        system,
+        user,
+        json,
+        validate,
+        timeoutMs: Math.max(timeoutMs, 45000),
+        role: `${role} (Gemini-CircuitBreaker)`,
+        allowGptFallback: false,
+      });
+      return {
+        data: fastGem.data,
+        modelUsed: fastGem.modelUsed,
+        providerUsed: 'gemini_sub_fallback',
+        fallbackIndex: 99,
+      };
+    }
+
     const chain = Array.isArray(models) && models.length > 0
       ? models
       : (model === 'gpt-6.2-astra' ? ['gpt-6.2-astra', 'gpt-5.6-sol'] : ['gpt-5.6-sol', 'gpt-6.2-astra']);
     const fullPrompt = composeFullPrompt({ system, user, json });
     const errors = [];
+    let allFailedHard = true;
 
     for (let i = 0; i < chain.length; i++) {
       const targetModel = chain[i];
@@ -448,6 +618,7 @@ export function createSubUltraHub({
         const text = String(res.stdout || '').trim();
         if (!text) throw new Error(`โมเดล ${targetModel} ตอบว่างเปล่า`);
 
+        gptCooldownUntil = 0;
         // ดึงจำนวน tokens used จากท้าย stderr ของ codex (ถ้ามี)
         const tokMatch = String(res.stderr || '').match(/tokens used\s+([\d,]+)/i);
         const totalTok = tokMatch ? parseInt(tokMatch[1].replace(/,/g, ''), 10) || 0 : 0;
@@ -461,10 +632,18 @@ export function createSubUltraHub({
         });
 
         const data = json ? extractSubJson(text) : text;
+        if (typeof validate === 'function' && !validate(data)) {
+          allFailedHard = false;
+          throw new Error(`ผลลัพธ์จาก ${targetModel} ไม่ผ่านเงื่อนไขตรวจสอบ`);
+        }
         return { data, modelUsed: targetModel, providerUsed: 'gpt_sub', fallbackIndex: i };
       } catch (err) {
         errors.push(`${targetModel}: ${String(err?.message || err).slice(0, 120)}`);
       }
+    }
+
+    if (allFailedHard && cooldownMs > 0) {
+      gptCooldownUntil = Date.now() + cooldownMs;
     }
 
     if (allowGeminiFallback) {
@@ -473,8 +652,10 @@ export function createSubUltraHub({
         system,
         user,
         json,
-        timeoutMs: Math.max(timeoutMs, 65000),
+        validate,
+        timeoutMs: Math.max(timeoutMs, 50000),
         role: `${role} (Gemini-Fallback)`,
+        allowGptFallback: false,
       });
       return {
         data: gemRes.data,

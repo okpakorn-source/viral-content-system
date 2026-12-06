@@ -18,7 +18,7 @@ import {
 } from '../src/lib/services/newsStudio/switches.js';
 import { planBModels, formatReadableThreeParagraphs } from '../src/lib/services/newsStudio/planBPipeline.js';
 import { plan1SubUltraModels, runNewsStudioPlan1 } from '../src/lib/services/newsStudio/plan1SubUltraPipeline.js';
-import { createSubUltraHub } from '../src/lib/services/newsStudio/subUltraCallers.js';
+import { createSubUltraHub, parseAvailableGeminiSlugsFromError } from '../src/lib/services/newsStudio/subUltraCallers.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -87,7 +87,7 @@ test('สวิตช์และสายไฟท่อหลัก: ค่า
   assert.equal(isPlan1SubUltraEnabled({ NEWS_STUDIO_PLAN: 'v1' }), false);
 
   const p1 = plan1SubUltraModels();
-  assert.equal(p1.director.model, 'gemini-4-argon-medium');
+  assert.equal(p1.director.model, 'gemini-4-hydrogen-medium');
   assert.equal(p1.checker.model, 'gpt-5.6-sol');
 
   const pb = planBModels();
@@ -110,12 +110,12 @@ test('createSubUltraHub + runNewsStudioPlan1 Turbo สลับรุ่นส�
       calls.push(model);
 
       // จำลองกรณีรุ่นแรกของ Strategist ล่ม -> ต้องตกไปรุ่นสำรองในโซ่อัตโนมัติ
-      if (!stratDone && model === 'gemini-4-argon-medium') {
-        throw new Error('simulated argon-medium busy');
+      if (!stratDone && model === 'gemini-4-hydrogen-medium') {
+        throw new Error('simulated hydrogen-medium busy');
       }
 
       let responseObj;
-      if (!stratDone && model === 'gemini-4-argon-low') {
+      if (!stratDone && model === 'gemini-4-carbon-low') {
         stratDone = true;
         responseObj = JSON.stringify({
           primaryCategory: 'อบอุ่นใจ',
@@ -170,5 +170,50 @@ test('createSubUltraHub + runNewsStudioPlan1 Turbo สลับรุ่นส�
   assert.equal(out.plan, 'plan_1_sub_ultra');
   assert.equal(out.versions.length, 3);
   assert.ok(out.versions.every((v) => v.content.split('\n\n').length === 3));
-  assert.ok(calls.includes('gemini-4-argon-low'), 'ต้องสลับไปรุ่นสำรองอัตโนมัติเมื่อรุ่นหลักล่ม');
+  assert.ok(calls.includes('gemini-4-carbon-low'), 'ต้องสลับไปรุ่นสำรองอัตโนมัติเมื่อรุ่นหลักล่ม');
+});
+
+test('parseAvailableGeminiSlugsFromError + Dead-Model Memory สกัดรุ่นใหม่จาก agy CLI อัตโนมัติเมื่อมีการถอดชื่อโมเดล', async () => {
+  const errSample = [
+    'invalid model selection (--model "gemini-4-argon-low"): model gemini-4-argon-low is not recognized',
+    'Available models:',
+    '  Gemini 4 Neon (High)',
+    '  Gemini 4 Carbon (Medium)',
+    '  Gemini 4 Hydrogen (Low)',
+  ].join('\n');
+  const slugs = parseAvailableGeminiSlugsFromError(errSample);
+  assert.deepEqual(slugs, ['gemini-4-carbon-medium', 'gemini-4-hydrogen-low', 'gemini-4-neon-high']);
+
+  const tried = [];
+  const hub = createSubUltraHub({
+    allowGptFallback: false,
+    runCommand: async (_cmd, args) => {
+      const m = args[args.indexOf('--model') + 1];
+      tried.push(m);
+      if (m === 'gemini-4-obsolete-low') {
+        return {
+          code: 1,
+          ms: 5,
+          stdout: JSON.stringify({ event: 'result', result: { status: 'ERROR', error: errSample } }) + '\n',
+          stderr: errSample,
+        };
+      }
+      return {
+        code: 0,
+        ms: 5,
+        stdout: JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'สวัสดีครับ' } }) + '\n',
+        stderr: '',
+      };
+    },
+  });
+
+  const r1 = await hub.callGeminiSub({ models: ['gemini-4-obsolete-low'], allowGptFallback: false });
+  assert.equal(r1.modelUsed, 'gemini-4-carbon-medium');
+  assert.equal(r1.data, 'สวัสดีครับ');
+
+  // รอบถัดไปต้องข้ามรุ่นที่ตายแล้วทันทีโดยไม่ยิงซ้ำ
+  tried.length = 0;
+  const r2 = await hub.callGeminiSub({ models: ['gemini-4-obsolete-low', 'gemini-4-hydrogen-low'], allowGptFallback: false });
+  assert.deepEqual(tried, ['gemini-4-hydrogen-low']);
+  assert.equal(r2.modelUsed, 'gemini-4-hydrogen-low');
 });

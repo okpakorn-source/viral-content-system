@@ -3,12 +3,12 @@
  * แผนที่ 1 รุ่นความเร็วสูงสุด (Plan 1 Turbo — Dual-Sub Masterpiece · ค่า API = 0 บาท):
  * "Single-Pass Strategist + 3-Slot Parallel Writers + Batch GPT Sub Cross-Critic"
  * =====================================================
- * สถาปัตยกรรมความเร็วสูง (เป้าหมาย ~40–65 วินาทีต่อข่าว 3 เวอร์ชัน):
- *   ขั้นที่ 0 (0.002s · โค้ดล้วน) : สแกนสัญญาณคำไทยในเนื้อดิบ คัดโพสต์ครู Top 24 จาก 254 ใบด้วย DNA Score ทันทีไม่ต้องรอ AI
- *   คลื่นที่ 1 (~18–25s)          : Single-Pass Fact Guard + 3-Door Strategist ด้วย gemini-4-argon-medium (สำรอง argon-low -> neon-low -> ข้ามค่าย gpt-5.6-sol)
- *   คลื่นที่ 2 (~15–20s)          : เปิด 3 สล็อตอิสระเขียนพร้อมกันในคลื่นเดียว (V1: gemini-4-neon-low · V2,V3: gemini-4-argon-medium)
- *   คลื่นที่ 3 (~9–14s)           : Batch Cross-Family Critic ด้วย gpt-5.6-sol ตรวจเทียบความจริงทั้ง 3 เวอร์ชันพร้อมกันในคำขอเดียว
- *   คลื่นซ่อมเฉพาะจุด (ถ้าจำเป็น) : เกลาด้วย gemini-4-argon-low เฉพาะเวอร์ชันที่พบข้อผิดพลาดร้ายแรงด้านความจริงหรือโครงสร้างหลักเท่านั้น
+ * สถาปัตยกรรมความเร็วสูง + สลับข้ามค่ายอัตโนมัติ 2 ทาง (เป้าหมาย ~45–85 วินาทีต่อข่าว 3 เวอร์ชัน):
+ *   ขั้นที่ 0 (0.002s · โค้ดล้วน) : สแกนสัญญาณคำไทยในเนื้อดิบ คัดโพสต์ครู Top 18 จาก 254 ใบด้วย DNA Score ทันที
+ *   คลื่นที่ 1 (~15–25s)          : Single-Pass Fact Guard + 3-Door Strategist ด้วย gemini-4-carbon-medium -> hydrogen-medium -> สลับข้ามค่าย gpt-5.6-sol
+ *   คลื่นที่ 2 (~12–20s)          : เปิด 3 สล็อตอิสระเขียนพร้อมกันในคลื่นเดียว (V1: neon-medium · V2: carbon-medium · V3: hydrogen-medium + สลับข้ามค่ายอัตโนมัติไป GPT Sub)
+ *   คลื่นที่ 3 (~8–14s)           : Batch Cross-Family Critic ด้วย gpt-5.6-sol ตรวจเทียบความจริงทั้ง 3 เวอร์ชันพร้อมกันในคำขอเดียว
+ *   คลื่นซ่อมเฉพาะจุด (ถ้าจำเป็น) : เกลาด้วย gemini-4-carbon-low / hydrogen-medium เฉพาะเวอร์ชันที่มีจุดผิดร้ายแรงด้านความจริงหรือโครงสร้างหลักเท่านั้น
  */
 import { loadEnrichedKnowledgeBase, rankTeachersByFullDNA } from './enrichedLibrary.js';
 import { createSubUltraHub } from './subUltraCallers.js';
@@ -17,10 +17,10 @@ import { checkTeacherForm, lengthBudget, paragraphBudget } from '../teacherWrite
 import { countDistinctAngles } from '../angleDirector.js';
 
 export const PLAN_1_SUB_ULTRA_MODELS = Object.freeze({
-  analyzer: { provider: 'sub_ultra_gemini', model: 'gemini-4-argon-medium', effort: 'medium', thinking: true },
-  director: { provider: 'sub_ultra_gemini', model: 'gemini-4-argon-medium', effort: 'medium', thinking: true },
-  librarian: { provider: 'sub_ultra_gemini', model: 'gemini-4-argon-medium', effort: 'medium', thinking: true },
-  writer: { provider: 'sub_ultra_gemini', model: 'gemini-4-neon-low + gemini-4-argon-medium', effort: 'medium', thinking: true },
+  analyzer: { provider: 'sub_ultra_gemini', model: 'gemini-4-hydrogen-medium', effort: 'medium', thinking: true },
+  director: { provider: 'sub_ultra_gemini', model: 'gemini-4-hydrogen-medium', effort: 'medium', thinking: true },
+  librarian: { provider: 'sub_ultra_gemini', model: 'gemini-4-hydrogen-medium', effort: 'medium', thinking: true },
+  writer: { provider: 'sub_ultra_gemini', model: 'gemini-4-carbon-low + gemini-4-hydrogen-medium + gemini-4-hydrogen-low', effort: 'low', thinking: true },
   checker: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
   reader: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
 });
@@ -120,34 +120,35 @@ export async function runPlan1SubUltra({
   const kb = loadEnrichedKnowledgeBase({ rootDir });
   const activeHub = hub || createSubUltraHub({ maxParallelGemini: 3, maxParallelGpt: 3 });
 
-  // ── ขั้นที่ 0 (0.002s): โค้ดคัดครู Top 24 จาก 254 ใบทันที ──
+  // ── ขั้นที่ 0 (0.002s): โค้ดคัดครู Top 18 จาก 254 ใบ พร้อมส่ง DNA เต็ม + ย่อหน้าเปิดและย่อหน้าจบครบไม่โดนหั่นท้าย ──
   const preAnalysis = fastPreClassifyFromRaw(rawText);
   const avoidSet = new Set((avoidIds || []).map(String));
   const poolAfterAvoid = kb.teachers.filter((t) => !avoidSet.has(t.id));
   const baseTeacherPool = poolAfterAvoid.length >= 30 ? poolAfterAvoid : kb.teachers;
-  const top24Teachers = rankTeachersByFullDNA({
+  const topTeachers = rankTeachersByFullDNA({
     teachers: baseTeacherPool,
     analysis: preAnalysis,
     angles: [],
     rawText,
-    topK: 24,
+    topK: 18,
   });
 
-  const teacherCatalogText = top24Teachers.map((t) => {
-    const open1 = String(t.openingParagraph || '').replace(/\s+/g, ' ').slice(0, 75);
-    const essence = String(t.cardEssence || '').slice(0, 100);
-    return `[${t.id}] (${t.category}·${t.openingType}·${(Number(t.views || 0) / 1e6).toFixed(1)}M) ${t.name} | DNA:${essence} | เปิด:"${open1}"`;
+  const teacherCatalogText = topTeachers.map((t) => {
+    const open1 = String(t.openingParagraph || '').replace(/\s+/g, ' ').slice(0, 145);
+    const close1 = String(t.closingParagraph || '').replace(/\s+/g, ' ').slice(0, 135);
+    const essence = String(t.cardEssence || '');
+    return `[${t.id}] (${t.category}·${t.openingType}·${(Number(t.views || 0) / 1e6).toFixed(1)}M) ${t.name} | DNA:${essence} | เปิด:"${open1}" -> ปิด:"${close1}"`;
   }).join('\n');
 
   const compact33Exemplars = kb.exemplars.map((x) => {
     const lines = (x.lines || []).map((l) => String(l).trim()).filter(Boolean).join(' / ');
-    const why = String(x.angle || x.techniqueNote || '').replace(/\s+/g, ' ').slice(0, 95);
+    const why = String(x.angle || x.techniqueNote || '').replace(/\s+/g, ' ').slice(0, 120);
     return `[${x.id}·${x.technique || 'general'}] ${lines} — ${why}`;
   }).join('\n');
 
-  // ── คลื่นที่ 1 (~18–25s): Single-Pass Fact Guard + 3-Door Scene Strategist ──
+  // ── คลื่นที่ 1 (~15–25s): Single-Pass Fact Guard + 3-Door Scene Strategist ──
   emit('step2_neon_strategist', 'สกัด Fact Guard + วางกลยุทธ์ 3 ประตูแยกฉาก + จับคู่ครูรวดเดียว (Turbo Single-Pass)');
-  const safeRawForStrategist = String(rawText || '').slice(0, 5500);
+  const safeRawForStrategist = String(rawText || '').slice(0, 4500);
 
   const strategistSystem = [
     'คุณคือบรรณาธิการบริหารสูงสุดและผู้ตรวจสอบความจริง (Chief Strategist & Fact Guard) ของเพจข่าวไวรัลระดับล้านวิว',
@@ -201,34 +202,23 @@ export async function runPlan1SubUltra({
   const strategistUser = [
     `=== เนื้อข่าวต้นฉบับจากพนักงาน (ยึดเป็นความจริงหลัก 100%) ===\n${safeRawForStrategist}\n=== จบเนื้อข่าว ===`,
     `=== คลังปกต้นแบบ 33 ใบ ===\n${compact33Exemplars}\n=== จบคลังปก 33 ใบ ===`,
-    `=== โพสต์ครูไวรัลตัวเต็ง 24 ใบ ===\n${teacherCatalogText}\n=== จบคลังครู 24 ใบ ===`,
+    `=== โพสต์ครูไวรัลตัวเต็ง 18 ใบ (พร้อม DNA ท่าเด่น + ประโยคเปิดและปิดจริง) ===\n${teacherCatalogText}\n=== จบคลังครู 18 ใบ ===`,
   ].join('\n\n');
 
-  const strategyRes = await timed('step1_2_unifiedStrategist', async () => {
-    try {
-      return await activeHub.callGeminiSub({
-        models: ['gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-4-neon-low'],
-        role: 'บรรณาธิการใหญ่ Single-Pass (Argon Sub Ultra)',
-        json: true,
-        validate: (d) => Array.isArray(d?.plans) && d.plans.length >= 1,
-        timeoutMs: 48000,
-        system: strategistSystem,
-        user: strategistUser,
-      });
-    } catch {
-      // สำรองข้ามค่ายทันทีด้วย GPT Sub (gpt-5.6-sol) หากฝั่ง Gemini ช้าทั้งโซ่
-      return activeHub.callGptSub({
-        models: ['gpt-5.6-sol', 'gpt-6.2-astra'],
-        effort: 'low',
-        role: 'บรรณาธิการใหญ่ Single-Pass (GPT Sub Fallback)',
-        json: true,
-        timeoutMs: 45000,
-        allowGeminiFallback: false,
-        system: strategistSystem,
-        user: strategistUser,
-      });
-    }
-  });
+  const strategyRes = await timed('step1_2_unifiedStrategist', () =>
+    activeHub.callGeminiSub({
+      models: ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low', 'gemini-4-hydrogen-low'],
+      role: 'บรรณาธิการใหญ่ Single-Pass (Hydrogen Sub Ultra)',
+      json: true,
+      validate: (d) => Array.isArray(d?.plans) && d.plans.length >= 1,
+      timeoutMs: 42000,
+      allowGptFallback: true,
+      gptFallbackModels: ['gpt-5.6-sol', 'gpt-6.2-astra'],
+      gptFallbackEffort: 'low',
+      system: strategistSystem,
+      user: strategistUser,
+    })
+  );
 
   const strategy = strategyRes.data || {};
   const factGuard = strategy.factGuard || {};
@@ -242,7 +232,7 @@ export async function runPlan1SubUltra({
   const resolvedPlans = rawPlans.map((p, idx) => {
     let teacher = p?.teacherId ? kb.teachersById.get(String(p.teacherId)) : null;
     if (!teacher || usedTeacherIds.has(teacher.id)) {
-      teacher = top24Teachers.find((t) => !usedTeacherIds.has(t.id)) || baseTeacherPool[idx] || kb.teachers[idx];
+      teacher = topTeachers.find((t) => !usedTeacherIds.has(t.id)) || baseTeacherPool[idx] || kb.teachers[idx];
     }
     usedTeacherIds.add(teacher.id);
     return { ...p, teacher };
@@ -258,8 +248,8 @@ export async function runPlan1SubUltra({
     .slice(0, 2)
     .map((v) => String(v.caption).trim());
 
-  // ── คลื่นที่ 2 (~15–20s): เขียนทั้ง 3 เวอร์ชันพร้อมกันใน 3 สล็อตอิสระ ──
-  emit('step3_write_and_gpt_critic', 'เขียน 3 เวอร์ชันพร้อมกันในคลื่นเดียว (Neon Low + Argon Medium) + ตรวจข้ามค่ายด้วย GPT Sub');
+  // ── คลื่นที่ 2 (~12–20s): เขียนทั้ง 3 เวอร์ชันพร้อมกันใน 3 สล็อตอิสระ (พร้อมสลับข้ามค่ายไป GPT Sub อัตโนมัติถ้า agy ขัดข้อง) ──
+  emit('step3_write_and_gpt_critic', 'เขียน 3 เวอร์ชันพร้อมกันในคลื่นเดียว (Neon + Carbon + Hydrogen) + ตรวจข้ามค่ายด้วย GPT Sub');
 
   const buildWriterPrompt = (plan, idx, prevDraft = '', criticFixes = []) => {
     const teacher = plan.teacher;
@@ -284,8 +274,8 @@ export async function runPlan1SubUltra({
         '8. ตอบเฉพาะเนื้อโพสต์ 3 ย่อหน้าเท่านั้น ไม่ต้องมีหัวข้อหรือคำอธิบายใดๆ',
       ].join('\n'),
       user: [
-        `=== โพสต์ครูต้นแบบ (${teacher.name} · ${(Number(teacher.views || 0) / 1e6).toFixed(1)}M วิว) ===\n${teacher.post}\n=== จบโพสต์ครู ===`,
-        `=== DNA ครู ===\n- ท่าเด่น: ${teacher.cardEssence || '-'}\n- จังหวะ 3 ย่อหน้า: ${plan.teacherCadenceNote || '-'}\n- คำจากครูที่ห้ามหลุดมา: ${(plan.forbiddenTeacherWords || []).join(', ') || '-'}`,
+        `=== โพสต์ครูต้นแบบฉบับเต็ม (${teacher.name} · ${(Number(teacher.views || 0) / 1e6).toFixed(1)}M วิว) ===\n${teacher.post}\n=== จบโพสต์ครู ===`,
+        `=== DNA และกลไกความปังของครูต้นแบบ ===\n- ท่าเด่น: ${teacher.cardEssence || '-'}\n- โครงเปิด: ${teacher.hookStyle || '-'}\n- ทำไมโพสต์นี้ถึงปัง: ${teacher.whyItWorks || '-'}\n- จังหวะ 3 ย่อหน้า: ${plan.teacherCadenceNote || '-'}\n- คำจากครูที่ห้ามหลุดมา: ${(plan.forbiddenTeacherWords || []).join(', ') || '-'}`,
         voiceSamples.length
           ? `=== ตัวอย่างสำนวนแอดมินเพจจริง ===\n${voiceSamples[idx % voiceSamples.length] || voiceSamples[0]}\n${f2xSamples[idx % Math.max(1, f2xSamples.length)] || ''}`
           : '',
@@ -337,14 +327,19 @@ export async function runPlan1SubUltra({
     Promise.all(
       resolvedPlans.map(async (plan, idx) => {
         const writerChain = idx === 0
-          ? ['gemini-4-neon-low', 'gemini-4-argon-medium', 'gemini-4-argon-low']
-          : ['gemini-4-argon-medium', 'gemini-4-argon-low', 'gemini-4-neon-low'];
+          ? ['gemini-4-carbon-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low']
+          : idx === 1
+            ? ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low', 'gemini-4-hydrogen-low']
+            : ['gemini-4-hydrogen-low', 'gemini-4-carbon-low', 'gemini-4-hydrogen-medium'];
         const prompt = buildWriterPrompt(plan, idx);
         const writeRes = await activeHub.callGeminiSub({
           models: writerChain,
           role: `นักเขียนเวอร์ชัน ${idx + 1} รอบ 1`,
           json: false,
-          timeoutMs: 48000,
+          timeoutMs: 42000,
+          allowGptFallback: true,
+          gptFallbackModels: ['gpt-6.2-astra', 'gpt-5.6-sol'],
+          gptFallbackEffort: 'low',
           system: prompt.system,
           user: prompt.user,
         });
@@ -370,7 +365,7 @@ export async function runPlan1SubUltra({
         json: true,
         timeoutMs: 45000,
         allowGeminiFallback: true,
-        geminiFallbackModels: ['gemini-4-argon-medium', 'gemini-4-neon-low'],
+        geminiFallbackModels: ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low'],
         system: [
           'คุณคือบรรณาธิการตรวจสอบความจริงข้ามค่าย (Cross-Family Adversarial Critic)',
           'ตรวจโพสต์ทั้ง 3 เวอร์ชันเทียบกับเนื้อข่าวต้นฉบับและ Fact Guard พร้อมกัน:',
@@ -447,10 +442,13 @@ export async function runPlan1SubUltra({
           try {
             const fixPrompt = buildWriterPrompt(plan, draft.idx, draft.content, fixList);
             const fixRes = await activeHub.callGeminiSub({
-              models: ['gemini-4-argon-low', 'gemini-4-argon-medium'],
+              models: ['gemini-4-carbon-low', 'gemini-4-hydrogen-low'],
               role: `เกลาซ่อมด่วนเวอร์ชัน ${vNum}`,
               json: false,
-              timeoutMs: 40000,
+              timeoutMs: 38000,
+              allowGptFallback: true,
+              gptFallbackModels: ['gpt-6.2-astra', 'gpt-5.6-sol'],
+              gptFallbackEffort: 'low',
               system: fixPrompt.system,
               user: fixPrompt.user,
             });
@@ -541,7 +539,7 @@ export async function runPlan1SubUltra({
   );
 
   return {
-    plan: 'Plan 1 Turbo — Dual-Sub Masterpiece (Single-Pass Argon + 3-Slot Parallel + Batch GPT Critic)',
+    plan: 'Plan 1 Turbo — Dual-Sub Masterpiece (Single-Pass Carbon + 3-Slot Parallel + Bidirectional Failover)',
     modelsUsed: {
       step1_2_strategist: `${strategyRes.modelUsed} (Turbo Single-Pass)`,
       step3_writer: versions.map((v) => `V${v.index}:${v.writerModel}`).join(', '),
@@ -590,7 +588,7 @@ export async function runNewsStudioPlan1({
     }
   }
 
-  emit('direction', 'start', 'Turbo Single-Pass (Gemini 4 Argon Medium)');
+  emit('direction', 'start', 'Turbo Single-Pass (Gemini 4 Hydrogen Medium)');
   const activeHub = hub || createSubUltraHub({ logUsage: deps?.logUsage, maxParallelGemini: 3, maxParallelGpt: 3 });
   const p1Result = await runPlan1SubUltra({
     rawText: raw,
@@ -600,10 +598,10 @@ export async function runNewsStudioPlan1({
     researchFacts,
     retryDeadlineMs,
     onProgress: (e) => {
-      if (e.step === 'step2_neon_strategist') emit('teachers', 'start', 'โค้ดคัดครู Top 24 + วางแผน 3 ประตูรวดเดียว');
+      if (e.step === 'step2_neon_strategist') emit('teachers', 'start', 'โค้ดคัดครู Top 18 + วางแผน 3 ประตูรวดเดียว');
       else if (e.step === 'step3_write_and_gpt_critic') {
         emit('direction', 'done', '3 ทิศทางคนละประตู (Turbo Single-Pass)');
-        emit('teachers', 'done', '3 โพสต์ครู (Instant DNA Top-24)');
+        emit('teachers', 'done', '3 โพสต์ครู (Instant DNA Top-18)');
         emit('writing', 'start', '3 สล็อตเขียนพร้อมกัน + Batch GPT Critic');
       }
     },
