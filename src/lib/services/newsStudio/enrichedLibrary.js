@@ -80,6 +80,23 @@ export function formatFullAngleExemplars(exemplars) {
 }
 
 /**
+ * จัดรูปแบบคลังครูครบทั้ง 254 ใบแบบ "ฉบับเต็ม 100% ทุกตัวอักษร" (ห้าม .slice() ตัดทอนแม้แต่ตัวเดียว)
+ * สำหรับส่งให้ GPT Sub (`codex` Long-Context ซึ่งไม่มีเพดาน 46 KB) อ่านโพสต์เต็มทั้ง 3 ย่อหน้า + DNA + โครงเปิด + กลไกความปังครบทุกใบ
+ */
+export function formatAllTeachersFullPosts(teachers, { avoidIds = [] } = {}) {
+  const avoidSet = new Set((avoidIds || []).map(String));
+  return (teachers || []).map((t) => {
+    const recentTag = avoidSet.has(String(t.id)) ? ' [เพิ่งใช้ล่าสุด: เลี่ยงไปใช้ใบอื่นยกเว้นไม่มีใบใดเข้าเท่านี้]' : '';
+    return [
+      `[${t.id}]${recentTag} (${t.category} · เปิดแบบ:${t.openingType} · ${(Number(t.views || 0) / 1e6).toFixed(1)}M วิว) ${t.name}`,
+      `DNA: ${t.cardEssence || '-'}`,
+      `โครงเปิด: ${t.hookStyle || '-'} | กลไกที่ทำให้ปัง: ${t.whyItWorks || '-'}`,
+      `โพสต์เต็ม 3 ย่อหน้า:\n${String(t.post || '').trim()}`,
+    ].join('\n');
+  }).join('\n---\n');
+}
+
+/**
  * จัดรูปแบบคลังครูทั้ง 254 ใบแบบอัดแน่นแต่ครบทุกมิติ (สำหรับโมเดล Long-Context หรือตัวคัดกรองเชิงลึก)
  * ประกอบด้วย: id | ชื่อแนว | หมวด | วิธีเปิด | เหมาะกับข่าวอะไร + ท่าเด่น (จาก card-essences) | โครงเปิด (hookStyle) | กลไกความปัง (whyItWorks) | ประโยคเปิด & ประโยคปิดจริง
  */

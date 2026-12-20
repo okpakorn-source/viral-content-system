@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import {
   loadEnrichedKnowledgeBase,
   formatFullAngleExemplars,
+  formatAllTeachersFullPosts,
   formatTeacherCatalogForAI,
   rankTeachersByFullDNA,
 } from '../src/lib/services/newsStudio/enrichedLibrary.js';
@@ -42,13 +44,21 @@ test('loadEnrichedKnowledgeBase โหลดคลังครูครบ 254 �
   assert.equal(withParagraphs.length, 254);
 });
 
-test('formatFullAngleExemplars รวมทั้ง lines, lineRoles, angle และ techniqueNote ของปกทั้ง 33 ใบ', () => {
+test('formatFullAngleExemplars และ formatAllTeachersFullPosts ส่งต้นแบบปกครบ 33 ใบ และโพสต์ครูเต็ม 3 ย่อหน้าครบทั้ง 254 ใบโดยไม่ตัดทอน', () => {
   const kb = loadEnrichedKnowledgeBase({ rootDir: ROOT });
   const text = formatFullAngleExemplars(kb.exemplars);
   assert.ok(text.includes('[a01]'));
   assert.ok(text.includes('[a33]'));
   assert.ok(text.includes('หน้าที่แต่ละบรรทัด:'));
   assert.ok(text.includes('ทำไมปกนี้ถึงปัง:'));
+
+  const full254 = formatAllTeachersFullPosts(kb.teachers, { avoidIds: [kb.teachers[0].id] });
+  assert.ok(full254.includes(`[${kb.teachers[0].id}] [เพิ่งใช้ล่าสุด:`));
+  for (const t of kb.teachers) {
+    assert.ok(full254.includes(`[${t.id}]`), `ต้องมีรหัสครู ${t.id}`);
+    assert.ok(full254.includes(String(t.post).trim()), `ต้องมีเนื้อโพสต์ครูฉบับเต็มครบทุกตัวอักษรของ ${t.id}`);
+    assert.ok(full254.includes(String(t.cardEssence).trim()), `ต้องมี DNA ฉบับเต็มของ ${t.id}`);
+  }
 });
 
 test('rankTeachersByFullDNA คัดกรองครูตามหมวด อารมณ์ และตัดครูไว้อาลัยออกจากข่าวทั่วไป', () => {
@@ -87,7 +97,7 @@ test('สวิตช์และสายไฟท่อหลัก: ค่า
   assert.equal(isPlan1SubUltraEnabled({ NEWS_STUDIO_PLAN: 'v1' }), false);
 
   const p1 = plan1SubUltraModels();
-  assert.equal(p1.director.model, 'gemini-4-hydrogen-medium');
+  assert.equal(p1.director.model, 'gpt-5.6-sol');
   assert.equal(p1.checker.model, 'gpt-5.6-sol');
 
   const pb = planBModels();
@@ -99,78 +109,137 @@ test('สวิตช์และสายไฟท่อหลัก: ค่า
   assert.ok(serverSrc.includes('isPlanBEnabled()'));
 });
 
-test('createSubUltraHub + runNewsStudioPlan1 Turbo สลับรุ่นสำรองอัตโนมัติและเดินท่อจบครบ 3 เวอร์ชันในคลื่นเดียว', async () => {
-  const calls = [];
-  let stratDone = false;
-  const fakeHub = createSubUltraHub({
-    env: { CODEX_SOURCE_HOME: ROOT }, // ไม่มี auth.json -> ทดสอบเส้นสลับไป Gemini Fallback อัตโนมัติสำหรับ Batch Critic
-    runCommand: async (cmd, args) => {
-      const mIdx = args.indexOf('--model');
-      const model = mIdx !== -1 ? args[mIdx + 1] : 'codex';
-      calls.push(model);
+test('createSubUltraHub + runNewsStudioPlan1 Full-254: GPT Sub อ่านครบ 254 ใบ + ปก 33 ใบเต็ม แล้วส่งโพสต์ครูเต็มใบให้ Gemini 4 Sub เขียน 3 เวอร์ชัน', async () => {
+  const kb = loadEnrichedKnowledgeBase({ rootDir: ROOT });
+  const tempCodexSource = fs.mkdtempSync(path.join(os.tmpdir(), 'viralflow-test-codex-src-'));
+  fs.writeFileSync(path.join(tempCodexSource, 'auth.json'), '{"token":"mock"}', 'utf8');
 
-      // จำลองกรณีรุ่นแรกของ Strategist ล่ม -> ต้องตกไปรุ่นสำรองในโซ่อัตโนมัติ
-      if (!stratDone && model === 'gemini-4-hydrogen-medium') {
-        throw new Error('simulated hydrogen-medium busy');
-      }
+  try {
+    const calls = [];
+    let strategistInputPrompt = '';
+    const writerInputs = [];
+    let stratDone = false;
 
-      let responseObj;
-      if (!stratDone && model === 'gemini-4-carbon-low') {
-        stratDone = true;
-        responseObj = JSON.stringify({
-          primaryCategory: 'อบอุ่นใจ',
-          emotionalTags: ['ชื่นชม'],
-          coreStory: 'โฟกัส จีระกุล สวมชุดไทยไปทำบัตรประชาชนใบใหม่',
-          factGuard: {
-            cleanedRawText: 'โฟกัส จีระกุล เดินทางไปทำบัตรประชาชนใบใหม่โดยสวมชุดไทยห่มสไบสีเหลืองทอง แฟนคลับชมว่าน้อยหน่าสวยตลอดกาล',
-            whoIsWho: 'นักแสดงสาวเจ้าของบทบาทน้อยหน่า',
-            keyPeopleNames: ['โฟกัส จีระกุล'],
-            exactQuotesAllowed: ['น้อยหน่าสวยตลอดกาล'],
-            indirectDoNotQuote: [],
-            numberFacts: [],
-          },
-          plans: [
-            { angleName: 'มุมชุดไทย', focus: 'สวมชุดไทยทำบัตรประชาชน', coverLines: ['สวมชุดไทยทำบัตร', 'สวยสง่าจำแทบไม่ได้', 'ตำนานน้อยหน่า'], leadHook: 'เปิดด้วยชุดไทย', middleLens: 'รายละเอียดสไบทอง', closingHoldback: 'แฟนคลับชมน้อยหน่าสวยตลอดกาล', mustKeep: ['โฟกัส จีระกุล'], exemplarIds: ['a01'], teacherId: '' },
-            { angleName: 'มุมแฟนคลับแซว', focus: 'คำชมน้อยหน่าสวยตลอดกาล', coverLines: ['น้อยหน่าสวยตลอดกาล', 'ทำบัตรประชาชนลุคไทย', 'แฟนคลับแห่ชม'], leadHook: 'เปิดด้วยคำชมแฟนคลับ', middleLens: 'ลุคแต่งหน้าทำผม', closingHoldback: 'รวบผมประดับดอกไม้', mustKeep: ['โฟกัส จีระกุล'], exemplarIds: ['a02'], teacherId: '' },
-            { angleName: 'มุมการเปลี่ยนลุค', focus: 'ลุคใหม่ที่สวยขึ้นจนจำแทบไม่ได้', coverLines: ['จำแทบไม่ได้', 'โฟกัสลุคชุดไทย', 'ทำบัตรประชาชนใบใหม่'], leadHook: 'เปิดด้วยภาพลักษณ์ใหม่', middleLens: 'เครื่องประดับทองคำและทับทิม', closingHoldback: 'รอยยิ้มสดใสในวันทำบัตรใหม่', mustKeep: ['โฟกัส จีระกุล'], exemplarIds: ['a07'], teacherId: '' },
-          ],
-        });
-      } else if (calls.length >= 6) {
-        // Batch Critic fallback response
-        responseObj = JSON.stringify({
-          reviews: [
-            { version: 1, pass: true, issues: [] },
-            { version: 2, pass: true, issues: [] },
-            { version: 3, pass: true, issues: [] },
-          ],
-        });
-      } else {
-        responseObj = [
+    const fakeHub = createSubUltraHub({
+      env: { CODEX_SOURCE_HOME: tempCodexSource },
+      runCommand: async (_cmd, args, opts) => {
+        const isCodex = args.includes('exec');
+        const mIdx = args.indexOf('--model');
+        const model = isCodex ? 'codex-gpt-sub' : (mIdx !== -1 ? args[mIdx + 1] : 'unknown');
+        calls.push(model);
+
+        if (isCodex && !stratDone) {
+          stratDone = true;
+          strategistInputPrompt = String(opts?.input || '');
+          const stratJson = JSON.stringify({
+            primaryCategory: 'อบอุ่นใจ',
+            emotionalTags: ['ชื่นชม'],
+            coreStory: 'โฟกัส จีระกุล สวมชุดไทยไปทำบัตรประชาชนใบใหม่',
+            factGuard: {
+              cleanedRawText: 'โฟกัส จีระกุล เดินทางไปทำบัตรประชาชนใบใหม่โดยสวมชุดไทยห่มสไบสีเหลืองทอง แฟนคลับชมว่าน้อยหน่าสวยตลอดกาล',
+              whoIsWho: 'นักแสดงสาวเจ้าของบทบาทน้อยหน่า',
+              keyPeopleNames: ['โฟกัส จีระกุล'],
+              exactQuotesAllowed: ['น้อยหน่าสวยตลอดกาล'],
+              indirectDoNotQuote: [],
+              numberFacts: [],
+            },
+            plans: [
+              {
+                angleName: 'มุมชุดไทย',
+                focus: 'สวมชุดไทยทำบัตรประชาชน',
+                coverLines: ['สวมชุดไทยทำบัตร', 'สวยสง่าจำแทบไม่ได้', 'ตำนานน้อยหน่า'],
+                teacherP1Blueprint: 'เปิดด้วยความต่างจากการทำบัตรทั่วไป',
+                teacherP2Blueprint: 'ไล่รายละเอียดชุดไทยทีละชิ้น',
+                teacherP3Blueprint: 'ปิดด้วยเสียงชมแฟนคลับโยงบทน้อยหน่า',
+                leadHook: 'เปิดด้วยชุดไทย',
+                middleLens: 'รายละเอียดสไบทอง',
+                closingHoldback: 'แฟนคลับชมน้อยหน่าสวยตลอดกาล',
+                mustKeep: ['โฟกัส จีระกุล'],
+                exemplarIds: ['a01'],
+                teacherId: kb.teachers[5].id,
+              },
+              {
+                angleName: 'มุมแฟนคลับแซว',
+                focus: 'คำชมน้อยหน่าสวยตลอดกาล',
+                coverLines: ['น้อยหน่าสวยตลอดกาล', 'ทำบัตรประชาชนลุคไทย', 'แฟนคลับแห่ชม'],
+                teacherP1Blueprint: 'เปิดด้วยกระแสฮือฮาของชาวเน็ต',
+                teacherP2Blueprint: 'เฉลยที่มาลุคทำบัตรประชาชน',
+                teacherP3Blueprint: 'ขมวดจบด้วยภาพจำวัยเด็ก',
+                leadHook: 'เปิดด้วยคำชมแฟนคลับ',
+                middleLens: 'ลุคแต่งหน้าทำผม',
+                closingHoldback: 'รวบผมประดับดอกไม้',
+                mustKeep: ['โฟกัส จีระกุล'],
+                exemplarIds: ['a02'],
+                teacherId: kb.teachers[120].id,
+              },
+              {
+                angleName: 'มุมการเปลี่ยนลุค',
+                focus: 'ลุคใหม่ที่สวยขึ้นจนจำแทบไม่ได้',
+                coverLines: ['จำแทบไม่ได้', 'โฟกัสลุคชุดไทย', 'ทำบัตรประชาชนใบใหม่'],
+                teacherP1Blueprint: 'เปิดด้วยภาพจำบทน้อยหน่า',
+                teacherP2Blueprint: 'เล่าเครื่องประดับทองคำและทับทิม',
+                teacherP3Blueprint: 'ปิดด้วยความสวยตลอดกาล',
+                leadHook: 'เปิดด้วยภาพลักษณ์ใหม่',
+                middleLens: 'เครื่องประดับทองคำและทับทิม',
+                closingHoldback: 'รอยยิ้มสดใสในวันทำบัตรใหม่',
+                mustKeep: ['โฟกัส จีระกุล'],
+                exemplarIds: ['a33'],
+                teacherId: kb.teachers[253].id,
+              },
+            ],
+          });
+          return { code: 0, ms: 10, stdout: stratJson, stderr: 'tokens used 180,000' };
+        }
+
+        if (isCodex && stratDone) {
+          const criticJson = JSON.stringify({
+            reviews: [
+              { version: 1, pass: true, issues: [] },
+              { version: 2, pass: true, issues: [] },
+              { version: 3, pass: true, issues: [] },
+            ],
+          });
+          return { code: 0, ms: 10, stdout: criticJson, stderr: 'tokens used 4,200' };
+        }
+
+        // Gemini 4 Sub writers
+        writerInputs.push(String(opts?.input || ''));
+        const postDraft = [
           'สร้างความฮือฮาไม่น้อยเมื่อนักแสดงสาว "โฟกัส จีระกุล" เดินทางไปทำบัตรประชาชนใบใหม่ ด้วยลุคชุดไทยห่มสไบสีเหลืองทองสุดสง่างาม จนใครเห็นเป็นต้องสะดุดตาตั้งแต่แรกมอง',
           'ความพิเศษของลุคนี้คือการจับคู่สไบปักลวดลายประณีตเข้ากับผ้านุ่งสีเขียวอมฟ้า พร้อมเครื่องประดับทองคำและทับทิมที่ขับผิวให้ดูผ่องใส รับกับการรวบผมหางม้าประดับดอกไม้เล็กๆ ที่ดูเรียบร้อยและอ่อนหวานในเวลาเดียวกัน',
           'ทันทีที่ภาพนี้ถูกเผยแพร่ออกไป แฟนคลับจำนวนมากต่างเข้ามากดไลก์และชื่นชมเป็นเสียงเดียวกันว่าสวยขึ้นมากจนแทบจำไม่ได้ พร้อมย้อนรำลึกถึงภาพจำในวัยเด็กว่า "น้อยหน่าสวยตลอดกาล" อย่างแท้จริง',
         ].join('\n\n');
-      }
+        const streamLine = JSON.stringify({
+          event: 'result',
+          result: { status: 'SUCCESS', response: postDraft, usage: { input_tokens: 100, output_tokens: 50 } },
+        });
+        return { code: 0, ms: 10, stdout: streamLine + '\n', stderr: '' };
+      },
+    });
 
-      const streamLine = JSON.stringify({
-        event: 'result',
-        result: { status: 'SUCCESS', response: responseObj, usage: { input_tokens: 100, output_tokens: 50 } },
-      });
-      return { code: 0, ms: 10, stdout: streamLine + '\n', stderr: '' };
-    },
-  });
+    const out = await runNewsStudioPlan1({
+      rawText: 'โฟกัส จีระกุล เดินทางไปทำบัตรประชาชนใบใหม่ โดยสวมชุดไทยห่มสไบสีเหลืองทองปักลวดลาย จับคู่กับผ้านุ่งสีเขียวอมฟ้า เครื่องประดับทองคำและทับทิม แฟนคลับชมว่าน้อยหน่าสวยตลอดกาล',
+      rootDir: ROOT,
+      hub: fakeHub,
+    });
 
-  const out = await runNewsStudioPlan1({
-    rawText: 'โฟกัส จีระกุล เดินทางไปทำบัตรประชาชนใบใหม่ โดยสวมชุดไทยห่มสไบสีเหลืองทองปักลวดลาย จับคู่กับผ้านุ่งสีเขียวอมฟ้า เครื่องประดับทองคำและทับทิม แฟนคลับชมว่าน้อยหน่าสวยตลอดกาล',
-    rootDir: ROOT,
-    hub: fakeHub,
-  });
+    assert.equal(out.ok, true);
+    assert.equal(out.plan, 'plan_1_sub_ultra');
+    assert.equal(out.versions.length, 3);
+    assert.ok(out.versions.every((v) => v.content.split('\n\n').length === 3));
 
-  assert.equal(out.ok, true);
-  assert.equal(out.plan, 'plan_1_sub_ultra');
-  assert.equal(out.versions.length, 3);
-  assert.ok(out.versions.every((v) => v.content.split('\n\n').length === 3));
-  assert.ok(calls.includes('gemini-4-carbon-low'), 'ต้องสลับไปรุ่นสำรองอัตโนมัติเมื่อรุ่นหลักล่ม');
+    // ยืนยัน 100%: GPT Sub Strategist เห็นทั้งครูใบแรก (#1) ใบกลาง (#121) และใบสุดท้าย (#254) พร้อมปกใบแรก [a01] ถึงใบสุดท้าย [a33]!
+    assert.ok(strategistInputPrompt.includes(`[${kb.teachers[0].id}]`), 'ต้องเห็นครูใบแรกสุด');
+    assert.ok(strategistInputPrompt.includes(`[${kb.teachers[253].id}]`), 'ต้องเห็นครูใบที่ 254 (ไม่โดนตัดท้าย!)');
+    assert.ok(strategistInputPrompt.includes(String(kb.teachers[253].closingParagraph).trim()), 'ต้องเห็นถึงย่อหน้าสุดท้ายของครูใบที่ 254 ครบทุกตัวอักษร!');
+    assert.ok(strategistInputPrompt.includes('[a01]') && strategistInputPrompt.includes('[a33]'), 'ต้องเห็นปกครบทั้ง 33 ใบ');
+
+    // ยืนยันว่า Gemini 4 Sub นักเขียนได้รับทั้ง 3 ย่อหน้าของครูใบที่ถูกเลือก (แม้จะเป็นใบที่ #254 ท้ายสุดของคลัง) + โครง 3 ย่อหน้าจริง
+    assert.equal(out.versions[2].teacher.id, kb.teachers[253].id);
+    assert.ok(writerInputs.some((inp) => inp.includes('โครงย่อหน้า 3 ของครู: ปิดด้วยความสวยตลอดกาล')));
+  } finally {
+    fs.rmSync(tempCodexSource, { recursive: true, force: true });
+  }
 });
 
 test('parseAvailableGeminiSlugsFromError + Dead-Model Memory สกัดรุ่นใหม่จาก agy CLI อัตโนมัติเมื่อมีการถอดชื่อโมเดล', async () => {

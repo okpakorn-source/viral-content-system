@@ -1,25 +1,33 @@
 /**
  * =====================================================
- * แผนที่ 1 รุ่นความเร็วสูงสุด (Plan 1 Turbo — Dual-Sub Masterpiece · ค่า API = 0 บาท):
- * "Single-Pass Strategist + 3-Slot Parallel Writers + Batch GPT Sub Cross-Critic"
+ * แผนที่ 1 รุ่นเห็นคลังครูครบ 100% (Plan 1 Full-254 Dual-Sub Masterpiece · ค่า API = 0 บาท):
+ * "GPT Sub Full-254 Strategist + Gemini 4 3-Slot Parallel Writers + Batch GPT Sub Cross-Critic"
  * =====================================================
- * สถาปัตยกรรมความเร็วสูง + สลับข้ามค่ายอัตโนมัติ 2 ทาง (เป้าหมาย ~45–85 วินาทีต่อข่าว 3 เวอร์ชัน):
- *   ขั้นที่ 0 (0.002s · โค้ดล้วน) : สแกนสัญญาณคำไทยในเนื้อดิบ คัดโพสต์ครู Top 18 จาก 254 ใบด้วย DNA Score ทันที
- *   คลื่นที่ 1 (~15–25s)          : Single-Pass Fact Guard + 3-Door Strategist ด้วย gemini-4-carbon-medium -> hydrogen-medium -> สลับข้ามค่าย gpt-5.6-sol
- *   คลื่นที่ 2 (~12–20s)          : เปิด 3 สล็อตอิสระเขียนพร้อมกันในคลื่นเดียว (V1: neon-medium · V2: carbon-medium · V3: hydrogen-medium + สลับข้ามค่ายอัตโนมัติไป GPT Sub)
- *   คลื่นที่ 3 (~8–14s)           : Batch Cross-Family Critic ด้วย gpt-5.6-sol ตรวจเทียบความจริงทั้ง 3 เวอร์ชันพร้อมกันในคำขอเดียว
- *   คลื่นซ่อมเฉพาะจุด (ถ้าจำเป็น) : เกลาด้วย gemini-4-carbon-low / hydrogen-medium เฉพาะเวอร์ชันที่มีจุดผิดร้ายแรงด้านความจริงหรือโครงสร้างหลักเท่านั้น
+ * สถาปัตยกรรมความเร็วสูง + เห็นต้นแบบครบ 100% ทุกตัวอักษร (เป้าหมาย ~45–85 วินาทีต่อข่าว 3 เวอร์ชัน):
+ *   คลื่นที่ 1 (~14–24s · GPT Sub)    : gpt-5.6-sol / gpt-6.2-astra (ไม่มีเพดาน 46 KB) อ่านคลังครูฉบับเต็มครบทั้ง 254/254 ใบ
+ *                                      (ครบทั้งโพสต์เต็ม 3 ย่อหน้า + DNA + hookStyle + whyItWorks) + ปกต้นแบบ 33/33 ใบฉบับเต็ม
+ *                                      คัดครู 3 ใบที่เข้ากับข่าวที่สุด ถอดโครง 3 ย่อหน้าจริงของครูแต่ละใบ และสกัด Fact Guard รวดเดียว
+ *                                      (มีระบบสำรองฉุกเฉินสลับไป Gemini 4 Sub พร้อมย่อขนาดไม่ให้โดนตัดท้ายหาก GPT Sub ขัดข้อง)
+ *   คลื่นที่ 2 (~11–18s · Gemini 4)   : เปิด 3 สล็อตอิสระส่งโพสต์ครูฉบับเต็ม 3 ย่อหน้า + โครง 3 ย่อหน้าที่ถอดมาจริง + ปกต้นแบบเต็มใบ
+ *                                      ให้ Gemini 4 Sub (carbon-low / hydrogen-medium / hydrogen-low) เขียนพร้อมกันทั้ง 3 เวอร์ชัน
+ *   คลื่นที่ 3 (~8–14s · GPT Sub)     : Batch Cross-Family Critic ด้วย gpt-5.6-sol ตรวจเทียบความจริงทั้ง 3 เวอร์ชันพร้อมกันในคำขอเดียว
+ *   คลื่นซ่อมเฉพาะจุด (ถ้าจำเป็น)     : เกลาด้วย Gemini 4 Sub เฉพาะเวอร์ชันที่มีจุดผิดร้ายแรงด้านความจริงหรือโครงสร้างหลักเท่านั้น
  */
-import { loadEnrichedKnowledgeBase, rankTeachersByFullDNA } from './enrichedLibrary.js';
+import {
+  loadEnrichedKnowledgeBase,
+  formatFullAngleExemplars,
+  formatAllTeachersFullPosts,
+  rankTeachersByFullDNA,
+} from './enrichedLibrary.js';
 import { createSubUltraHub } from './subUltraCallers.js';
 import { formatReadableThreeParagraphs } from './planBPipeline.js';
 import { checkTeacherForm, lengthBudget, paragraphBudget } from '../teacherWriter.js';
 import { countDistinctAngles } from '../angleDirector.js';
 
 export const PLAN_1_SUB_ULTRA_MODELS = Object.freeze({
-  analyzer: { provider: 'sub_ultra_gemini', model: 'gemini-4-hydrogen-medium', effort: 'medium', thinking: true },
-  director: { provider: 'sub_ultra_gemini', model: 'gemini-4-hydrogen-medium', effort: 'medium', thinking: true },
-  librarian: { provider: 'sub_ultra_gemini', model: 'gemini-4-hydrogen-medium', effort: 'medium', thinking: true },
+  analyzer: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
+  director: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
+  librarian: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
   writer: { provider: 'sub_ultra_gemini', model: 'gemini-4-carbon-low + gemini-4-hydrogen-medium + gemini-4-hydrogen-low', effort: 'low', thinking: true },
   checker: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
   reader: { provider: 'sub_ultra_gpt', model: 'gpt-5.6-sol', effort: 'low', thinking: true },
@@ -120,39 +128,33 @@ export async function runPlan1SubUltra({
   const kb = loadEnrichedKnowledgeBase({ rootDir });
   const activeHub = hub || createSubUltraHub({ maxParallelGemini: 3, maxParallelGpt: 3 });
 
-  // ── ขั้นที่ 0 (0.002s): โค้ดคัดครู Top 18 จาก 254 ใบ พร้อมส่ง DNA เต็ม + ย่อหน้าเปิดและย่อหน้าจบครบไม่โดนหั่นท้าย ──
+  // ── เตรียมคลังความรู้ฉบับเต็ม 100% (ปก 33/33 ใบเต็มทุกช่อง + โพสต์ครู 254/254 ใบเต็มทั้ง 3 ย่อหน้า ไม่ตัดแม้แต่ตัวเดียว!) ──
   const preAnalysis = fastPreClassifyFromRaw(rawText);
   const avoidSet = new Set((avoidIds || []).map(String));
   const poolAfterAvoid = kb.teachers.filter((t) => !avoidSet.has(t.id));
   const baseTeacherPool = poolAfterAvoid.length >= 30 ? poolAfterAvoid : kb.teachers;
-  const topTeachers = rankTeachersByFullDNA({
+  const exemplarsById = new Map(kb.exemplars.map((x) => [String(x.id), x]));
+
+  const full33ExemplarsText = formatFullAngleExemplars(kb.exemplars);
+  const full254TeachersText = formatAllTeachersFullPosts(kb.teachers, { avoidIds });
+
+  // สำรองเฉพาะกรณีฉุกเฉินที่ GPT Sub ออฟไลน์ทั้งโซ่ แล้วต้องถอยไปพึ่ง agy CLI (ซึ่งมีเพดาน 43 KB)
+  const topFallbackTeachers = rankTeachersByFullDNA({
     teachers: baseTeacherPool,
     analysis: preAnalysis,
     angles: [],
     rawText,
-    topK: 18,
+    topK: 10,
   });
 
-  const teacherCatalogText = topTeachers.map((t) => {
-    const open1 = String(t.openingParagraph || '').replace(/\s+/g, ' ').slice(0, 145);
-    const close1 = String(t.closingParagraph || '').replace(/\s+/g, ' ').slice(0, 135);
-    const essence = String(t.cardEssence || '');
-    return `[${t.id}] (${t.category}·${t.openingType}·${(Number(t.views || 0) / 1e6).toFixed(1)}M) ${t.name} | DNA:${essence} | เปิด:"${open1}" -> ปิด:"${close1}"`;
-  }).join('\n');
-
-  const compact33Exemplars = kb.exemplars.map((x) => {
-    const lines = (x.lines || []).map((l) => String(l).trim()).filter(Boolean).join(' / ');
-    const why = String(x.angle || x.techniqueNote || '').replace(/\s+/g, ' ').slice(0, 120);
-    return `[${x.id}·${x.technique || 'general'}] ${lines} — ${why}`;
-  }).join('\n');
-
-  // ── คลื่นที่ 1 (~15–25s): Single-Pass Fact Guard + 3-Door Scene Strategist ──
-  emit('step2_neon_strategist', 'สกัด Fact Guard + วางกลยุทธ์ 3 ประตูแยกฉาก + จับคู่ครูรวดเดียว (Turbo Single-Pass)');
-  const safeRawForStrategist = String(rawText || '').slice(0, 4500);
+  // ── คลื่นที่ 1 (~14–24s): GPT Sub อ่านคลังครูครบ 254 ใบ + ปก 33 ใบฉบับเต็ม 100% คัดครู 3 ใบ + ถอดโครง 3 ย่อหน้าจริง ──
+  emit('step2_neon_strategist', 'GPT Sub อ่านคลังครูครบ 254/254 ใบ + ปก 33/33 ใบฉบับเต็ม คัดครู 3 ใบ + ถอดโครง 3 ย่อหน้าจริง');
+  const fullRawForStrategist = String(rawText || '');
 
   const strategistSystem = [
     'คุณคือบรรณาธิการบริหารสูงสุดและผู้ตรวจสอบความจริง (Chief Strategist & Fact Guard) ของเพจข่าวไวรัลระดับล้านวิว',
-    'ทำ 2 ภารกิจพร้อมกันใน JSON เดียวอย่างรวดเร็วและแม่นยำ 100%:',
+    'คุณได้รับ "คลังปกต้นแบบครบทั้ง 33 ใบฉบับเต็ม" และ "คลังโพสต์ครูไวรัลครบทั้ง 254 ใบฉบับเต็มทั้ง 3 ย่อหน้า" โดยไม่ถูกตัดทอน',
+    'ทำ 2 ภารกิจพร้อมกันใน JSON เดียวอย่างแม่นยำ 100%:',
     '',
     'ภารกิจ ก — สกัด Fact Guard (ขอบเขตความจริงห้ามเพี้ยน):',
     '- cleanedRawText: แก้เฉพาะคำสะกดผิด/พิมพ์ตกในเนื้อดิบโดยคงข้อเท็จจริงเดิม 100% (ถ้าไม่ระบุเพศห้ามเดาเพศเอง)',
@@ -162,11 +164,15 @@ export async function runPlan1SubUltra({
     '- indirectDoNotQuote: คำบอกเล่าอ้อมที่ห้ามแต่งเป็นประโยคคำพูดใส่ "..."',
     '- numberFacts: ผูกตัวเลขแต่ละตัวเข้ากับความหมายที่ถูกต้อง',
     '',
-    'ภารกิจ ข — ออกแบบ 3 มุมข่าวคนละประตู (plans 3 รายการ ห้ามซ้ำโครงเรื่อง) + จับคู่ครู 3 ใบไม่ซ้ำจากรายการ 24 ใบ:',
+    'ภารกิจ ข — กวาดอ่านคลังครูครบทั้ง 254 ใบ + ปก 33 ใบ เพื่อคัดครู 3 ใบที่เข้ากับข่าวที่สุด (ไม่ซ้ำกัน และเลี่ยงใบที่ติดป้ายเพิ่งใช้ล่าสุด) พร้อมถอดโครง 3 ย่อหน้าจริงของครูแต่ละใบ:',
     '- มุม 1 (Concrete/Contrast): เปิดด้วยตัวเลข สิ่งของ หรือการกระทำรูปธรรมที่สวนทางความคาดหมาย',
     '- มุม 2 (Own Words/Heart): เปิดด้วยคำพูดจริงหรือเหตุผลทางใจที่ทำให้คนอ่านหยุดนิ้ว',
     '- มุม 3 (Turning Point/Bond): เปิดด้วยเส้นทางชีวิต จุดเปลี่ยน หรือความผูกพันของคนเบื้องหลัง',
-    '- แยกฉาก 3 ย่อหน้าให้ขาด: leadHook (ย่อหน้า 1 สั้นตรง) · middleLens (ย่อหน้า 2 เจาะคนละแง่มุม) · closingHoldback (หมัดจบกั๊กไว้ปล่อยย่อหน้า 3 เท่านั้น ห้ามสปอยล์ในย่อหน้า 1-2!)',
+    '- อ่านโพสต์เต็มทั้ง 3 ย่อหน้าของครูใบที่เลือก แล้วถอดโครงจริงออกมาทั้ง 3 ท่อน:',
+    '  * teacherP1Blueprint + leadHook: ถอดท่าเปิดย่อหน้า 1 จริงของครูใบนั้น มาวางแผนย่อหน้า 1 ของข่าวนี้ให้สั้นคมตามครู',
+    '  * teacherP2Blueprint + middleLens: ถอดวิธีเรียงลำดับและเดินเรื่องย่อหน้า 2 จริงของครูใบนั้น มาวางแผนย่อหน้า 2 ของข่าวนี้ (คนละแง่มุมกันในแต่ละเวอร์ชัน)',
+    '  * teacherP3Blueprint + closingHoldback: ถอดท่าขมวดจบย่อหน้า 3 จริงของครูใบนั้น มากำหนดหมัดจบย่อหน้า 3 ของข่าวนี้ (กั๊กไว้ปล่อยย่อหน้า 3 เท่านั้น ห้ามสปอยล์ในย่อหน้า 1-2!)',
+    '- พาดปก coverLines 3 บรรทัด ต้องถอดตามหน้าที่แต่ละบรรทัด (lineRoles) และกฎการเลือกประเด็น (techniqueNote) ของปกต้นแบบ exemplarIds ที่เลือกจาก 33 ใบ',
     '- ห้ามเลือกครูไว้อาลัยถ้าข่าวไม่มีผู้เสียชีวิต',
     '',
     'ตอบเป็น JSON เท่านั้น:',
@@ -186,39 +192,68 @@ export async function runPlan1SubUltra({
     '    "angleName": "ชื่อมุมสั้นๆ",',
     '    "focus": "ประเด็นที่ชู 1 ประโยค",',
     '    "coverLines": ["บรรทัด 1", "บรรทัด 2", "บรรทัด 3"],',
-    '    "leadHook": "แผนย่อหน้า 1",',
-    '    "middleLens": "แผนย่อหน้า 2",',
-    '    "closingHoldback": "หมัดจบย่อหน้า 3 ที่กั๊กไว้ท้ายสุด",',
+    '    "teacherP1Blueprint": "โครงย่อหน้า 1 จริงของครูใบนี้ (เปิดอย่างไร วางชื่อ/จุดหักมุมตรงไหน)",',
+    '    "teacherP2Blueprint": "โครงย่อหน้า 2 จริงของครูใบนี้ (ลำดับการขยายรายละเอียดกลางเรื่องอย่างไร)",',
+    '    "teacherP3Blueprint": "โครงย่อหน้า 3 จริงของครูใบนี้ (ขมวดจบและทิ้งความรู้สึกอย่างไร)",',
+    '    "leadHook": "แผนย่อหน้า 1 ของข่าวนี้ตามโครงครู",',
+    '    "middleLens": "แผนย่อหน้า 2 ของข่าวนี้ตามโครงครู",',
+    '    "closingHoldback": "หมัดจบย่อหน้า 3 ของข่าวนี้ที่กั๊กไว้ปล่อยท้ายสุดตามท่าจบครู",',
     '    "mustKeep": ["คำสำคัญ/ตัวเลขที่มีจริงในข่าว 2-4 รายการ"],',
     '    "exemplarIds": ["a01"],',
     '    "teacherId": "fb_...",',
-    '    "whyTeacherFits": "ทำไมครูใบนี้เข้ากับมุมนี้",',
-    '    "teacherCadenceNote": "จังหวะการเล่า 3 ย่อหน้าของครูใบนี้",',
-    '    "forbiddenTeacherWords": ["คำเฉพาะในโพสต์ครูที่ห้ามหลุดมา"]',
+    '    "whyTeacherFits": "ทำไมครูใบนี้จาก 254 ใบถึงเข้ากับมุมนี้ที่สุด",',
+    '    "teacherCadenceNote": "จังหวะประโยคและการส่งต่ออารมณ์ ต้น->กลาง->จบ ของครูใบนี้",',
+    '    "forbiddenTeacherWords": ["คำ/ชื่อ/ตัวเลขเฉพาะในโพสต์ครูทั้ง 3 ย่อหน้าที่ห้ามหลุดมาเด็ดขาด"]',
     '  }]',
     '}',
   ].join('\n');
 
-  const strategistUser = [
-    `=== เนื้อข่าวต้นฉบับจากพนักงาน (ยึดเป็นความจริงหลัก 100%) ===\n${safeRawForStrategist}\n=== จบเนื้อข่าว ===`,
-    `=== คลังปกต้นแบบ 33 ใบ ===\n${compact33Exemplars}\n=== จบคลังปก 33 ใบ ===`,
-    `=== โพสต์ครูไวรัลตัวเต็ง 18 ใบ (พร้อม DNA ท่าเด่น + ประโยคเปิดและปิดจริง) ===\n${teacherCatalogText}\n=== จบคลังครู 18 ใบ ===`,
+  const strategistFullUser = [
+    `=== เนื้อข่าวต้นฉบับจากพนักงาน (ยึดเป็นความจริงหลัก 100%) ===\n${fullRawForStrategist}\n=== จบเนื้อข่าว ===`,
+    `=== คลังปกต้นแบบครบทั้ง 33 ใบ (ฉบับเต็ม 100%: พาดปก + หน้าที่บรรทัด + ทำไมถึงปัง + กฎเลือกประเด็น) ===\n${full33ExemplarsText}\n=== จบคลังปก 33 ใบ ===`,
+    `=== คลังโพสต์ครูไวรัลครบทั้ง 254 ใบ (ฉบับเต็ม 100%: DNA + โครงเปิด + กลไกความปัง + โพสต์เต็มทั้ง 3 ย่อหน้า) ===\n${full254TeachersText}\n=== จบคลังครูครบ 254 ใบ ===`,
   ].join('\n\n');
 
-  const strategyRes = await timed('step1_2_unifiedStrategist', () =>
-    activeHub.callGeminiSub({
-      models: ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low', 'gemini-4-hydrogen-low'],
-      role: 'บรรณาธิการใหญ่ Single-Pass (Hydrogen Sub Ultra)',
-      json: true,
-      validate: (d) => Array.isArray(d?.plans) && d.plans.length >= 1,
-      timeoutMs: 42000,
-      allowGptFallback: true,
-      gptFallbackModels: ['gpt-5.6-sol', 'gpt-6.2-astra'],
-      gptFallbackEffort: 'low',
-      system: strategistSystem,
-      user: strategistUser,
-    })
-  );
+  const strategyRes = await timed('step1_2_unifiedStrategist', async () => {
+    try {
+      return await activeHub.callGptSub({
+        models: ['gpt-5.6-sol', 'gpt-6.2-astra'],
+        effort: 'low',
+        role: 'บรรณาธิการใหญ่ Full-254 (GPT Sub Long-Context)',
+        json: true,
+        validate: (d) => Array.isArray(d?.plans) && d.plans.length >= 1,
+        timeoutMs: 80000,
+        allowGeminiFallback: false, // ห้ามส่งพรอมต์ 1.13 MB เข้า agy ตรงๆ เพราะ agy มีเพดาน 43 KB (ใช้ compactFallback ด้านล่างแทน)
+        system: strategistSystem,
+        user: strategistFullUser,
+      });
+    } catch {
+      // ระบบสำรองฉุกเฉิน: หากฝั่ง GPT Sub ขัดข้องทั้งคู่ จะย่อชุดข้อมูลให้อยู่ในงบ < 36 KB (ไม่โดนตัดท้าย) แล้วสลับให้ Gemini 4 Sub ทำงานต่อทันที
+      const compactCovers = kb.exemplars.map((x) => {
+        const lines = (x.lines || []).map((l) => String(l).trim()).filter(Boolean).join(' / ');
+        const why = String(x.angle || '').replace(/\s+/g, ' ').slice(0, 80);
+        return `[${x.id}] ${lines} — ${why}`;
+      }).join('\n');
+      const compactTeachers = topFallbackTeachers.map((t) =>
+        `[${t.id}] (${t.category}·${t.openingType}) ${t.name} | DNA:${t.cardEssence}\nโพสต์เต็ม:\n${t.post}`
+      ).join('\n---\n');
+      const fallbackUser = [
+        `=== เนื้อข่าวต้นฉบับ ===\n${fullRawForStrategist.slice(0, 3500)}\n=== จบเนื้อข่าว ===`,
+        `=== คลังปก 33 ใบ ===\n${compactCovers}`,
+        `=== โพสต์ครูตัวเต็ง 10 ใบฉบับเต็ม 3 ย่อหน้า ===\n${compactTeachers}`,
+      ].join('\n\n');
+      return activeHub.callGeminiSub({
+        models: ['gemini-4-hydrogen-medium', 'gemini-4-carbon-low', 'gemini-4-hydrogen-low'],
+        role: 'บรรณาธิการใหญ่ (Gemini 4 Emergency Fallback)',
+        json: true,
+        validate: (d) => Array.isArray(d?.plans) && d.plans.length >= 1,
+        timeoutMs: 45000,
+        allowGptFallback: false,
+        system: strategistSystem,
+        user: fallbackUser,
+      });
+    }
+  });
 
   const strategy = strategyRes.data || {};
   const factGuard = strategy.factGuard || {};
@@ -232,7 +267,7 @@ export async function runPlan1SubUltra({
   const resolvedPlans = rawPlans.map((p, idx) => {
     let teacher = p?.teacherId ? kb.teachersById.get(String(p.teacherId)) : null;
     if (!teacher || usedTeacherIds.has(teacher.id)) {
-      teacher = topTeachers.find((t) => !usedTeacherIds.has(t.id)) || baseTeacherPool[idx] || kb.teachers[idx];
+      teacher = topFallbackTeachers.find((t) => !usedTeacherIds.has(t.id)) || baseTeacherPool[idx] || kb.teachers[idx];
     }
     usedTeacherIds.add(teacher.id);
     return { ...p, teacher };
@@ -256,15 +291,22 @@ export async function runPlan1SubUltra({
     const budget = lengthBudget(teacher.post);
     const pb = paragraphBudget(teacher.post);
     const safeMaxChars = Math.max(540, budget.maxChars - 35);
+    const matchedExemplars = (Array.isArray(plan.exemplarIds) ? plan.exemplarIds : [])
+      .map((id) => exemplarsById.get(String(id)))
+      .filter(Boolean);
+    const matchedExemplarText = matchedExemplars.length > 0
+      ? formatFullAngleExemplars(matchedExemplars)
+      : '';
+
     return {
       system: [
         'คุณคือแอดมินเพจข่าวไวรัล IG.dara (สำนวนแอดมินจริง Nisada) ที่เล่าเรื่องผู้คนด้วยน้ำเสียงอบอุ่น มีชีวิตชีวา ลื่นไหล และอ่านเข้าใจง่ายตั้งแต่กวาดตารอบเดียว',
         '',
-        'กฎเหล็ก 8 ข้อในการเขียน:',
-        '1. โครงสร้าง 3 ย่อหน้าเสมอ (คั่นด้วยบรรทัดว่าง 1 บรรทัด):',
-        '   - ย่อหน้า 1 (พาดหัวเปิดเรื่อง): สั้น กระชับ 2–3 ประโยค เปิดตามแผน leadHook และพาดปก บอกทันทีว่า "ใคร" ทำอะไร หรือเกิดอะไรขึ้น ห้ามเปิดอ้อม',
-        '   - ย่อหน้า 2 (ลำดับเรื่องราว): เล่าแง่มุม middleLens ด้วยประโยคสั้นๆ เรียงเหตุและผลเข้าใจง่าย (ห้ามปล่อยหมัดจบ closingHoldback ในย่อหน้า 1-2!)',
-        '   - ย่อหน้า 3 (หมัดจบปิดท้าย): ปล่อยข้อเท็จจริงจำเพาะหรือคำพูดใน closingHoldback ปิดเรื่องให้สั้น คม และอิ่มใจ ห้ามพูดซ้ำย่อหน้าแรก',
+        'กฎเหล็ก 8 ข้อในการเขียนตามโครงครูต้นแบบฉบับเต็ม:',
+        '1. โครงสร้าง 3 ย่อหน้าเสมอ (คั่นด้วยบรรทัดว่าง 1 บรรทัด) โดยถอดจังหวะ ต้น-กลาง-จบ จากโพสต์ครูต้นแบบและโครงที่บรรณาธิการถอดไว้ให้:',
+        '   - ย่อหน้า 1 (พาดหัวเปิดเรื่อง): สั้น กระชับ 2–3 ประโยค เดินตามโครงเปิดครู (teacherP1Blueprint) และแผน leadHook บอกทันทีว่า "ใคร" ทำอะไร หรือเกิดอะไรขึ้น ห้ามเปิดอ้อม',
+        '   - ย่อหน้า 2 (ลำดับเรื่องราว): เดินตามโครงย่อหน้ากลางของครู (teacherP2Blueprint) และแผน middleLens ด้วยประโยคสั้นๆ เรียงเหตุและผลเข้าใจง่าย (ห้ามปล่อยหมัดจบ closingHoldback ในย่อหน้า 1-2!)',
+        '   - ย่อหน้า 3 (หมัดจบปิดท้าย): เดินตามโครงปิดของครู (teacherP3Blueprint) ปล่อยข้อเท็จจริงจำเพาะหรือคำพูดใน closingHoldback ปิดเรื่องให้สั้น คม และอิ่มใจ ห้ามพูดซ้ำย่อหน้าแรก',
         '2. การเว้นวรรคจังหวะหายใจ: ห้ามเขียนติดกันยาวเกิน 35 ตัวอักษรโดยไม่เว้นวรรค เคาะเว้นวรรคแบ่งทุกอนุประโยคให้อ่านบนมือถือสบายตา',
         '3. การเน้นชื่อคนและคำพูดด้วย "...": ใส่ "..." เน้นชื่อคนสำคัญเมื่อเอ่ยครั้งแรก (เช่น "โฟกัส จีระกุล") และใช้ "..." กับคำพูดจริงใน exactQuotesAllowed เท่านั้น ห้ามแต่งประโยคคำพูดยาวจากคำบอกเล่าอ้อมเด็ดขาด',
         '4. ความจริง 100% และห้ามเดาเพศ: ตัวเลขผูกตาม numberFacts เท่านั้น ห้ามเพิ่มฉากนอกข่าวดิบ ห้ามหลุดคำใน forbiddenTeacherWords จากโพสต์ครู',
@@ -274,15 +316,16 @@ export async function runPlan1SubUltra({
         '8. ตอบเฉพาะเนื้อโพสต์ 3 ย่อหน้าเท่านั้น ไม่ต้องมีหัวข้อหรือคำอธิบายใดๆ',
       ].join('\n'),
       user: [
-        `=== โพสต์ครูต้นแบบฉบับเต็ม (${teacher.name} · ${(Number(teacher.views || 0) / 1e6).toFixed(1)}M วิว) ===\n${teacher.post}\n=== จบโพสต์ครู ===`,
-        `=== DNA และกลไกความปังของครูต้นแบบ ===\n- ท่าเด่น: ${teacher.cardEssence || '-'}\n- โครงเปิด: ${teacher.hookStyle || '-'}\n- ทำไมโพสต์นี้ถึงปัง: ${teacher.whyItWorks || '-'}\n- จังหวะ 3 ย่อหน้า: ${plan.teacherCadenceNote || '-'}\n- คำจากครูที่ห้ามหลุดมา: ${(plan.forbiddenTeacherWords || []).join(', ') || '-'}`,
+        `=== โพสต์ครูต้นแบบฉบับเต็มครบ 3 ย่อหน้า (${teacher.name} · ${(Number(teacher.views || 0) / 1e6).toFixed(1)}M วิว) ===\n[ย่อหน้า 1 ของครู]: ${teacher.openingParagraph || ''}\n\n[ย่อหน้า 2 ของครู]: ${teacher.middleParagraph || ''}\n\n[ย่อหน้า 3 ของครู]: ${teacher.closingParagraph || ''}\n=== จบโพสต์ครูฉบับเต็ม ===`,
+        `=== DNA และโครง 3 ย่อหน้าจริงที่ถอดจากครูใบนี้ ===\n- ท่าเด่น (Card Essence): ${teacher.cardEssence || '-'}\n- โครงเปิด (Hook Style): ${teacher.hookStyle || '-'}\n- ทำไมโพสต์นี้ถึงปัง (Why It Works): ${teacher.whyItWorks || '-'}\n- โครงย่อหน้า 1 ของครู: ${plan.teacherP1Blueprint || '-'}\n- โครงย่อหน้า 2 ของครู: ${plan.teacherP2Blueprint || '-'}\n- โครงย่อหน้า 3 ของครู: ${plan.teacherP3Blueprint || '-'}\n- จังหวะเชื่อม 3 ย่อหน้า: ${plan.teacherCadenceNote || '-'}\n- คำเฉพาะจากครูที่ห้ามหลุดมา: ${(plan.forbiddenTeacherWords || []).join(', ') || '-'}`,
+        matchedExemplarText ? `=== ปกต้นแบบที่เลือกใช้สำหรับมุมนี้ (ฉบับเต็ม) ===\n${matchedExemplarText}` : '',
         voiceSamples.length
           ? `=== ตัวอย่างสำนวนแอดมินเพจจริง ===\n${voiceSamples[idx % voiceSamples.length] || voiceSamples[0]}\n${f2xSamples[idx % Math.max(1, f2xSamples.length)] || ''}`
           : '',
-        `=== แผนแยกฉากเวอร์ชันที่ ${idx + 1}: ${plan.angleName || ''} ===\n- ประเด็นที่ชู: ${plan.focus}\n- พาดปก: ${(plan.coverLines || []).join(' / ')}\n- [ย่อหน้า 1]: ${plan.leadHook || plan.focus}\n- [ย่อหน้า 2]: ${plan.middleLens || ''}\n- [ย่อหน้า 3 หมัดจบกั๊กไว้ท้ายสุด]: ${plan.closingHoldback || ''}\n- คำสำคัญที่ต้องมี: ${(plan.mustKeep || []).join(' · ')}`,
+        `=== แผนเขียนข่าวเวอร์ชันที่ ${idx + 1}: ${plan.angleName || ''} ===\n- ประเด็นที่ชู: ${plan.focus}\n- พาดปก: ${(plan.coverLines || []).join(' / ')}\n- [ย่อหน้า 1]: ${plan.leadHook || plan.focus}\n- [ย่อหน้า 2]: ${plan.middleLens || ''}\n- [ย่อหน้า 3 หมัดจบกั๊กไว้ท้ายสุด]: ${plan.closingHoldback || ''}\n- คำสำคัญที่ต้องมี: ${(plan.mustKeep || []).join(' · ')}`,
         `=== Fact Guard ===\n- ตัวตน: ${factGuard?.whoIsWho || '-'}\n- ชื่อคนที่ต้องใส่ "..." เน้นชื่อ: ${JSON.stringify(factGuard?.keyPeopleNames || [])}\n- คำพูดตรงที่ใช้ "..." ได้: ${JSON.stringify(factGuard?.exactQuotesAllowed || [])}\n- คำบอกเล่าอ้อมที่ห้ามแต่งคำพูด: ${JSON.stringify(factGuard?.indirectDoNotQuote || [])}\n- ตัวเลข: ${JSON.stringify(factGuard?.numberFacts || [])}`,
         researchFacts.length > 0 ? `=== ข้อมูลเสริม ===\n${researchFacts.map((f, i) => `${i + 1}. ${f}`).join('\n')}` : '',
-        `=== เนื้อข่าวต้นฉบับ ===\n${cleanRaw}\n=== จบเนื้อข่าว ===`,
+        `=== เนื้อข่าวต้นฉบับ (ครบทุกตัวอักษร) ===\n${cleanRaw}\n=== จบเนื้อข่าว ===`,
         prevDraft
           ? `=== ฉบับร่างก่อนหน้าที่ต้องแก้ ===\n${prevDraft}\n\n=== จุดที่ต้องแก้ไขให้ถูกต้อง ===\n${criticFixes.map((f) => `- ${f}`).join('\n')}`
           : '',
@@ -539,9 +582,9 @@ export async function runPlan1SubUltra({
   );
 
   return {
-    plan: 'Plan 1 Turbo — Dual-Sub Masterpiece (Single-Pass Carbon + 3-Slot Parallel + Bidirectional Failover)',
+    plan: 'Plan 1 Full-254 — Dual-Sub Masterpiece (GPT Sub Full-254 Strategist + Gemini 4 3-Slot Writers + Batch GPT Critic)',
     modelsUsed: {
-      step1_2_strategist: `${strategyRes.modelUsed} (Turbo Single-Pass)`,
+      step1_2_strategist: `${strategyRes.modelUsed} (Full 254 Teachers + Full 33 Covers)`,
       step3_writer: versions.map((v) => `V${v.index}:${v.writerModel}`).join(', '),
       step4_batchCritic: `${batchCriticModel} (Batch V1-V3)`,
     },
@@ -588,7 +631,7 @@ export async function runNewsStudioPlan1({
     }
   }
 
-  emit('direction', 'start', 'Turbo Single-Pass (Gemini 4 Hydrogen Medium)');
+  emit('direction', 'start', 'GPT Sub อ่านคลังครูครบ 254 ใบ + ปก 33 ใบฉบับเต็ม');
   const activeHub = hub || createSubUltraHub({ logUsage: deps?.logUsage, maxParallelGemini: 3, maxParallelGpt: 3 });
   const p1Result = await runPlan1SubUltra({
     rawText: raw,
@@ -598,11 +641,11 @@ export async function runNewsStudioPlan1({
     researchFacts,
     retryDeadlineMs,
     onProgress: (e) => {
-      if (e.step === 'step2_neon_strategist') emit('teachers', 'start', 'โค้ดคัดครู Top 18 + วางแผน 3 ประตูรวดเดียว');
+      if (e.step === 'step2_neon_strategist') emit('teachers', 'start', 'อ่านโพสต์ครูฉบับเต็มครบ 254/254 ใบ + ถอดโครง 3 ย่อหน้าจริง');
       else if (e.step === 'step3_write_and_gpt_critic') {
-        emit('direction', 'done', '3 ทิศทางคนละประตู (Turbo Single-Pass)');
-        emit('teachers', 'done', '3 โพสต์ครู (Instant DNA Top-18)');
-        emit('writing', 'start', '3 สล็อตเขียนพร้อมกัน + Batch GPT Critic');
+        emit('direction', 'done', '3 ทิศทางคนละประตู (จากปกเต็ม 33 ใบ + ครูเต็ม 254 ใบ)');
+        emit('teachers', 'done', '3 โพสต์ครูที่เข้าที่สุดจากทั้งคลัง 254 ใบ (พร้อมโครง 3 ย่อหน้าจริง)');
+        emit('writing', 'start', 'Gemini 4 Sub เขียน 3 เวอร์ชันพร้อมกันจากโพสต์ครูฉบับเต็ม + Batch GPT Critic');
       }
     },
   });
